@@ -29,10 +29,13 @@ dependencies = ["httpx[http2]>=0.28", "curl_cffi>=0.16"]
 [project.optional-dependencies]
 # Google Chrome itself must be installed; patchright drives it
 browser = ["patchright>=1.50"]
-dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6", "mypy>=1.11"]
+# recon-mcp: recon's tools for an AI agent, over MCP
+mcp = ["mcp>=2.3"]
+dev = ["pytest>=8", "pytest-xdist>=3.6", "ruff>=0.6", "mypy>=1.11", "mcp>=2.3"]
 
 [project.scripts]
 recon = "recon.cli:main"
+recon-mcp = "recon.server:main"
 
 [project.urls]
 Repository = "https://github.com/ostashmarkian/recon"

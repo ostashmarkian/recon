@@ -125,8 +125,21 @@ def main(argv: list[str] | None = None) -> int:
         watch=args.watch,
     )
     findings = asyncio.run(recon.run())
+    md, text = save(findings, args.out, args.compare, earlier)
+    if isinstance(sys.stdout, io.TextIOWrapper):  # a Windows console is cp1251 or the like
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    print(text)
+    log.info("report: %s", md)
+    return 0
+
+
+def save(
+    findings: dict[str, Any], out: Path, compare: Path | None = None, earlier: dict[str, Any] | None = None
+) -> tuple[Path, str]:
+    """The findings set against an earlier report of the host (`compare`, else the newest in `out`), then written
+    to `out` as <host>-<when>.json and .md: (the .md's path, its text)."""
     host = stem_of(findings["home"])
-    source = args.compare or previous_report(args.out, host)
+    source = compare or previous_report(out, host)
     if earlier is None and source:
         earlier = load_report(Path(source))
         if earlier is None:
@@ -136,14 +149,10 @@ def main(argv: list[str] | None = None) -> int:
         if changes is not None:
             findings["compared_with"] = {"file": Path(source).name, "began": earlier.get("began")}
             findings["changes"] = changes
-    args.out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     stem = f"{host}-{datetime.now():%Y-%m-%d-%H%M%S}"  # to the second: a second run in the same minute is kept too
     # the .json first: if the report itself broke, the findings are on disk all the same
-    write(args.out / f"{stem}.json", json.dumps(findings, indent=1, ensure_ascii=False, default=str))
+    write(out / f"{stem}.json", json.dumps(findings, indent=1, ensure_ascii=False, default=str))
     text = report(findings)
-    write(args.out / f"{stem}.md", text)
-    if isinstance(sys.stdout, io.TextIOWrapper):  # a Windows console is cp1251 or the like
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    print(text)
-    log.info("report: %s", args.out / f"{stem}.md")
-    return 0
+    write(out / f"{stem}.md", text)
+    return out / f"{stem}.md", text

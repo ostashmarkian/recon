@@ -9,6 +9,13 @@ REPORTS = Path("recon-reports")  # in the working directory
 NOTES_ENV = "RECON_NOTES"  # a folder of Markdown notes, when --notes is not given
 
 
+# recon-mcp, the tools an AI agent calls (recon.server)
+REPORTS_ENV = "RECON_REPORTS"  # where recon-mcp keeps its reports, when --out is not given
+READ_MOST = 20_000  # characters of a report or of its findings one tool call gives; the rest is asked by part
+REPORTS_LISTED = 20  # reports recon_reports lists, newest first
+PROGRESS_EVERY = 2.0  # s between looks at the run under way, for the agent's progress
+
+
 CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36"
 )

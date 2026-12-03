@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **recon for an AI agent: `recon-mcp`**, an MCP server over stdio (`pip install "site-recon[mcp]"`, then
+  `claude mcp add recon -- recon-mcp`). Five tools: `recon_site` runs recon and gives the verdict, the level, the
+  way in, what broke and what changed, with progress as each step ends; `recon_reports` lists the reports there;
+  `recon_read` gives a report by section; `recon_findings` the findings at a key path, a value too long given by
+  its shape; `recon_compare` two reports set against each other. A tool call names a report or a host, never a
+  path; one run at a time.
+- The command and the server save a report through one function, `cli.save()`.
+
 ## 1.3.0 - 2026-11-16
 
 From building scrapers for two electronics marketplaces on one Alibaba Cloud API, where the page size, the depth

@@ -27,6 +27,7 @@ nothing protects.
 - [What you get](#what-you-get)
 - [Features](#features)
 - [Usage](#usage)
+- [For an AI agent (MCP)](#for-an-ai-agent-mcp)
 - [How it works](#how-it-works)
 - [Responsible use](#responsible-use)
 - [Development](#development)
@@ -227,6 +228,33 @@ print(findings["way_in"])
 print(report(findings))
 ```
 
+## For an AI agent (MCP)
+
+`recon-mcp` serves recon to an AI agent, such as Claude Code, over MCP (stdio). The agent runs recon on a site
+and reads the report a part at a time, instead of a 1,000-line report in one go:
+
+```bash
+pip install "site-recon[mcp] @ git+https://github.com/ostashmarkian/recon"
+claude mcp add recon -- recon-mcp --out /path/to/recon-reports
+```
+
+| Tool | What it gives |
+|---|---|
+| `recon_site` | one run, the same as the command's, saved the same way; gives the verdict, the level, the way in, the steps that broke, what changed since the last report and the report's sections. Progress is told as each step ends |
+| `recon_reports` | the reports already there, newest first, each with its level and way in: an agent looks here before it runs recon again |
+| `recon_read` | a report by part: its verdict and the headings of its sections, or the sections whose heading holds the words asked (`clients`, `api`, `burst`) |
+| `recon_findings` | the findings (the `.json`) at a key path: `level`, `let_in`, `api.routes.0`; a value too long comes as its shape, to be asked further |
+| `recon_compare` | what changed between two reports of a site |
+
+| Option | What it does |
+|---|---|
+| `--out DIR` | where reports are kept and read (default `$RECON_REPORTS`, else `./recon-reports`) |
+| `--notes DIR` | a folder of Markdown notes to look the site up in (or `$RECON_NOTES`) |
+
+The agent names a report or a host, never a path: where reports live and which notes are read is the server's
+to say. A run keeps the command's rules (the burst only where nothing protects the site, robots.txt's
+`Crawl-delay`), and the server runs one site at a time.
+
 ## How it works
 
 ```mermaid
@@ -310,6 +338,7 @@ The code is a package in `src/recon/`:
 | `state` | a page's state (Nuxt's `__NUXT_DATA__`, Next.js's `__NEXT_DATA__`): its product lists and its product |
 | `terms` | the terms of use: the links to them, and their sentences on a pace and on robots and scraping |
 | `browser`, `notes`, `cli` | Chrome via patchright, the notes folder, the command |
+| `server` | `recon-mcp`: the tools an AI agent calls over MCP, reports read by part |
 
 ## Responsible use
 
