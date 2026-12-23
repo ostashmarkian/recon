@@ -976,3 +976,75 @@ def test_sitemap_guessed_when_robots_names_none():
         "/sitemap_index.xml",
         "/xmlsitemap.php",
     ]
+
+
+class RobotsElsewhere(FakeSite):
+    """A shop whose robots.txt redirects to `to`."""
+
+    def __init__(self, to: str, **kw):
+        super().__init__(**kw)
+        self.to = to
+
+    def answer(self, client: FakeClient, url: str, headers: dict) -> Answer:
+        if url == f"{BASE}/robots.txt":
+            return Answer(url, 301, {"location": self.to}, (), b"", 0.01, http="h2")
+        return super().answer(client, url, headers)
+
+
+@pytest.mark.parametrize("to", ["http://127.0.0.1/robots.txt", "http://router.local/x", "file:///etc/hosts"])
+def test_robots_txt_never_leads_into_this_machine_s_network(to: str) -> None:
+    """A site can redirect its robots.txt anywhere, and curl reads file:// from the disk."""
+    dns = {"127.0.0.1": {"addresses": ["127.0.0.1"]}, "router.local": {"addresses": ["192.168.1.1"]}}
+    site = RobotsElsewhere(to, dns=dns)
+    f, _, _ = scan(site, burst=False)
+    assert not any(path == to for _, _, path in site.asked)
+    assert f["robots"]["state"] == "unreadable"
+
+
+def test_robots_txt_on_another_public_host_is_followed() -> None:
+    to = "https://cdn.other.test/robots.txt"
+    site = RobotsElsewhere(to, dns={"cdn.other.test": {"addresses": ["93.184.216.34"]}})
+    scan(site, burst=False)
+    assert any(path == to for _, _, path in site.asked)
+
+
+def test_only_http_addresses_are_asked() -> None:
+    site = FakeSite()
+    recon = Recon(BASE, make=lambda *a, **kw: None, pause=0)
+    a = asyncio.run(recon.get(FakeClient(site, "curl-chrome", None, False), "file:///etc/hosts"))
+    assert (a.status, a.body, recon.requests, site.asked) == (None, b"", 0, []) and "NotAsked" in (a.error or "")
+
+
+@pytest.mark.parametrize("given", ["", "https://", "file:///etc/hosts", "ftp://shop.test", "https://[bad"])
+def test_what_is_no_website_is_refused(given: str) -> None:
+    with pytest.raises(ValueError, match="not a website's address"):
+        Recon(given)
+
+
+def test_an_address_is_completed() -> None:
+    assert Recon(" shop.test ").start == "https://shop.test/"
+    assert Recon("https://shop.test?lang=en").start == "https://shop.test/?lang=en", "the path before the query"
+
+
+class PlainShop(FakeSite):
+    """A shop whose addresses never say product, with a link to its own front page by its file, as
+    books.toscrape.com: /catalogue/category/books/ lists, /catalogue/<title>_<n>/index.html are the products."""
+
+    def answer(self, client: FakeClient, url: str, headers: dict) -> Answer:
+        path = url.removeprefix(BASE)
+        if path in ("", "/", "/index.html"):
+            links = ["/index.html", "/catalogue/category/books_1/index.html"]
+            links += [f"/catalogue/category/books/kind-{n}_{n}/index.html" for n in range(2, 40)]
+            links += [f"/catalogue/a-title_{n}/index.html" for n in range(980, 1000)]
+            body = "<title>Shop</title>" + "".join(f'<a href="{u}">x</a>' for u in links)
+            return Answer(url, 200, {}, (), body.encode(), 0.01, http="h2")
+        if path.startswith("/catalogue/"):
+            return Answer(url, 200, {}, (), b"<title>A title</title><p>In stock (22 available)</p>", 0.01, http="h2")
+        return Answer(url, 404, {}, (), b"<title>404</title>", 0.01, http="h2")
+
+
+def test_a_product_is_found_where_no_address_says_product() -> None:
+    f, said, _ = scan(PlainShop(), burst=False)
+    assert f["page"].startswith(f"{BASE}/catalogue/a-title_"), "not the front page again, nor a category"
+    assert "a link of the commonest kind" in said
+    assert "/catalogue/category/" not in f["not_found"]["rows"][0]["url"]

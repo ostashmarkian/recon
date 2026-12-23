@@ -190,6 +190,7 @@ from .pages import (
     product_data,
     rate_headers,
     read_sitemap,
+    same_page,
     sources_of,
     spread,
 )
@@ -215,6 +216,22 @@ def same_host(a: str, b: str) -> bool:
         return (urlsplit(a).hostname or "").removeprefix("www.") == (urlsplit(b).hostname or "").removeprefix("www.")
     except ValueError:
         return False
+
+
+def site_address(given: str) -> str:
+    """The home page's address as given, https:// and the path "/" added when missing. ValueError for what is no
+    website's address: curl would read a file:// one from this machine's disk."""
+    url = given.strip()
+    if "://" not in url:
+        url = "https://" + url
+    try:
+        parts = urlsplit(url)
+        there = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        there = False
+    if not there:
+        raise ValueError(f"{given!r} is not a website's address (https://www.example.com)")
+    return parts._replace(path=parts.path or "/").geturl()
 
 
 def host_of(url: str) -> str:
@@ -325,10 +342,7 @@ class Recon:
         watcher: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         resolve: Callable[[str], Awaitable[dict[str, Any]]] = resolve,
     ) -> None:
-        if "://" not in url:
-            url = "https://" + url
-        if not urlsplit(url).path:
-            url += "/"
+        url = site_address(url)
         self.start, self.page, self.make = url, page, make
         self.browse = browse or open_in_browser
         self.force_browser, self.burst_allowed = browser, burst
@@ -382,7 +396,11 @@ class Recon:
         own: bool = True,
     ) -> Answer:
         """One request, PAUSE after the one before. A refusal in a watched step keeps the burst off; with `own`
-        False it is not the site's: an API route's answer (a 401 is its key, not a guard) or another host's."""
+        False it is not the site's: an API route's answer (a 401 is its key, not a guard) or another host's.
+        Only http and https are asked: a site can redirect to file:///, which curl reads from this machine."""
+        if not url.lower().startswith(("http://", "https://")):
+            log.info("%s not asked: not an http address", url)
+            return Answer(url, error="NotAsked: not an http or https address")
         if pause and self.requests:
             await asyncio.sleep(self.pause)
         self.requests += 1
@@ -523,14 +541,18 @@ class Recon:
         return f
 
     async def read_robots(self, scout: Client) -> tuple[Robots, str, Answer, str]:
-        """robots.txt, its redirects followed (RFC 9309 asks for five at least, across hosts too):
-        (its rules, "read" | "not there" | "unreadable", the last answer, its address)."""
+        """robots.txt, its redirects followed (RFC 9309 asks for five at least, across hosts too), but not to
+        another host that is not public (a private address, no public DNS): (its rules, "read" | "not there" |
+        "unreadable", the last answer, its address)."""
         url = self.origin + "/robots.txt"
         for _ in range(settings.REDIRECTS + 1):
             a = await self.get(scout, url)
             self.keep(a)
             if a.status and 300 <= a.status < 400 and a.location:
-                url = urljoin(url, a.location)
+                hop = urljoin(url, a.location)
+                if not same_host(hop, self.origin) and (await self.look_up(host_of(hop)))["dns"] != "public":
+                    break
+                url = hop
                 continue
             break
         verdict = judge(a)[0]
@@ -617,7 +639,7 @@ class Recon:
         await self.sitemaps(scout, sitemaps or [u for u in guesses if self.robots.allows(u)], guessed=not sitemaps)
         self.step = None
         hrefs = [u for u in (join(url, h) for h in HREF.findall(home.head)) if u]
-        links = [u for u in (self.same_site(h) for h in hrefs) if u]
+        links = [u for u in (self.same_site(h) for h in hrefs) if u and not same_page(u, url)]
         sisters: dict[str, int] = {}  # product links to another host of the site's domain: www.shop.com/detail/...
         for h in hrefs:
             sister = not same_host(h, url) and same_domain(host_of(h), host_of(url))
@@ -627,7 +649,7 @@ class Recon:
             f["sister_products"] = dict(sorted(sisters.items(), key=lambda kv: -kv[1])[:3])
         listed = [u for u in (self.same_site(u) for u in self.listed) if u]
         pool = list(dict.fromkeys(listed + links))
-        pool = [u for u in pool if u.rstrip("/") != url.rstrip("/")]
+        pool = [u for u in pool if not same_page(u, url)]
         hinted = [u for u in pool if PRODUCT_HINT.search(urlsplit(u).path) or PRODUCT_HINT.search(urlsplit(u).query)]
         # products from all over the sitemap: its first ones can all be one dead corner of the catalogue
         random.Random(0).shuffle(hinted)
@@ -640,12 +662,14 @@ class Recon:
         listy_set = set(listy)
         products = by_family(strong) + by_family(u for u in weak if u not in listy_set) + by_family(listy)
         self.others = by_family(u for u in listed if u not in set(products))  # the sitemap's other pages
+        if not products:  # no address says product: the commonest kind of link that is no listing, a shop's products
+            self.others = by_family(u for u in pool if not LISTING_PATH.search(urlsplit(u).path))
         self.links, self.products = links, products
-        self.deep = self.page or next(iter(products or pool), None)
+        self.deep = self.page or next(iter(products or self.others or pool), None)
         random.Random(0).shuffle(pool)  # pages from all over the sitemap, not one corner of it
         self.pool = pool
         f["page"] = self.deep
-        f["page_from"] = "--page" if self.page else ("a product link" if products else "the first link")
+        f["page_from"] = "--page" if self.page else ("a product link" if products else "a link of the commonest kind")
         f["pool"] = len(pool)
 
     async def llms_txt(self, scout: Client) -> dict[str, Any]:
@@ -828,7 +852,10 @@ class Recon:
             return
         url = challenged[0]["page"] if challenged else (self.deep or self.home)
         try:
-            seen = await self.browse(url)
+            seen = await asyncio.wait_for(self.browse(url), settings.BROWSER_MOST)
+        except TimeoutError:
+            self.f["browser"] = {"url": url, "error": f"TimeoutError: not done within {settings.BROWSER_MOST} s"}
+            return
         except Exception as e:
             self.f["browser"] = {"url": url, "error": f"{type(e).__name__}: {e}"[:300]}
             return
@@ -1530,9 +1557,14 @@ class Recon:
         urls = [self.home, *picked]
         urls = urls[: settings.WATCH_PAGES]
         try:
-            seen = await self.watcher(urls, click=listing if listing in urls else None)
+            seen = await asyncio.wait_for(
+                self.watcher(urls, click=listing if listing in urls else None), settings.WATCH_MOST
+            )
         except BrowserMissing as e:  # not this machine's: said, and the run goes on
             f["watch"] = {"skipped": str(e)}
+            return
+        except TimeoutError:
+            f["watch"] = {"error": f"TimeoutError: not done within {settings.WATCH_MOST} s"}
             return
         except Exception as e:
             f["watch"] = {"error": f"{type(e).__name__}: {e}"[:300]}

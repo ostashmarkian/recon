@@ -22,6 +22,7 @@ from recon.pages import (
     made_up,
     product_data,
     read_sitemap,
+    same_page,
     spread,
 )
 from recon.report import freshness_line
@@ -222,6 +223,9 @@ def test_product_and_listing_addresses() -> None:
     assert not PRODUCT_PATH.search("/category/usb-dvi-hdmi-accessories/070403.html")
     for path in ("/category/usb/070403.html", "/en/brands/acme/12/", "/manufacturers/nidec/16918.html", "/c/1"):
         assert LISTING_PATH.search(path), path
+    for path in ("/catalogue/category/books/travel_2/index.html", "/catalog/category/view/id/4"):
+        assert LISTING_PATH.search(path), path
+    assert not LISTING_PATH.search("/catalog/product/view/id/1/category/3"), "Magento's product"
     assert not LISTING_PATH.search("/catalog/diodes/1234") and not LISTING_PATH.search("/cart/")
 
 
@@ -229,3 +233,15 @@ def test_vat_in_chinese_words() -> None:
     """ICKey's yuan prices say they hold VAT: 内地交货(含增值税), delivery in the mainland, VAT included."""
     seen = product_data(page("<h1>STM32</h1><p>内地交货(含增值税) ¥12.30</p><p>不含税价 ¥10.88</p>"))["labels"]
     assert [s[:4] for s in seen["VAT"]] == ["含增值税", "不含税价"]
+
+
+def test_a_folder_s_page_by_its_file_is_the_folder() -> None:
+    for same in ("https://a.test/index.html", "https://a.test", "https://a.test/default.aspx"):
+        assert same_page(same, "https://a.test/"), same
+    assert same_page("https://a.test/shop/index.php", "https://a.test/shop/")
+    for other in (
+        "https://a.test/index.php?route=product",
+        "https://a.test/shop/index.html",
+        "https://a.test/my-index.html",
+    ):
+        assert not same_page(other, "https://a.test/"), other

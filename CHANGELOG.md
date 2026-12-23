@@ -9,6 +9,23 @@
   its shape; `recon_compare` two reports set against each other. A tool call names a report or a host, never a
   path; one run at a time.
 - The command and the server save a report through one function, `cli.save()`.
+- **A run cancelled as Chrome starts no longer hangs for good.** Ctrl+C, or an agent's call taken back, within the
+  first ~0.1 s of patchright's start left its driver running, and the Python process never ended. The start is now
+  let finish and is stopped. Closing Chrome is bounded (15 s), and so are the browser step (240 s) and the watch
+  (600 s): a Chrome that stops answering, as after the machine slept, is left and the run goes on.
+- **`recon-mcp` starts no second run beside one still closing.** A call taken back freed the server at once, while
+  its run was still shutting Chrome.
+- **Only http and https are asked, and robots.txt is not followed into a private network.** A site can redirect
+  anywhere, and curl reads `file://` from the disk: such an address is never asked. A robots.txt redirected to a
+  host with a private address or no public DNS is not followed, and counts as unreadable.
+- **What is no website's address is refused before the run** (exit 2; a tool error over MCP): `recon ""` or
+  `recon file:///...` ran to the end and gave an empty report. `https://shop.com?lang=en` is asked as
+  `https://shop.com/?lang=en`; the slash was put after the query.
+- **The deeper page where no address says product.** On books.toscrape.com it was `/index.html`, the home page
+  again, and no other page was tried. The home page by its file's name is now the home page, and without product
+  links the commonest kind of link that is no listing is read. `/catalogue/category/...` and Magento's
+  `/catalog/category/...` count as listings.
+- `recon_site` told an agent the default pause is 1 s; it is 0.5 s.
 
 ## 1.3.0 - 2026-11-16
 

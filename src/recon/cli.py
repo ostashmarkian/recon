@@ -113,17 +113,21 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S", stream=sys.stderr)
     for noisy in ("httpx", "httpcore", "hpack"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
-    recon = Recon(
-        args.url,
-        page=args.page,
-        browser=args.browser,
-        burst=not args.no_burst,
-        pause=args.pause,
-        notes=args.notes or os.environ.get(settings.NOTES_ENV),
-        products=args.products,
-        long=args.long,
-        watch=args.watch,
-    )
+    try:
+        recon = Recon(
+            args.url,
+            page=args.page,
+            browser=args.browser,
+            burst=not args.no_burst,
+            pause=args.pause,
+            notes=args.notes or os.environ.get(settings.NOTES_ENV),
+            products=args.products,
+            long=args.long,
+            watch=args.watch,
+        )
+    except ValueError as e:
+        print(f"recon: {e}", file=sys.stderr)
+        return 2
     findings = asyncio.run(recon.run())
     md, text = save(findings, args.out, args.compare, earlier)
     if isinstance(sys.stdout, io.TextIOWrapper):  # a Windows console is cp1251 or the like

@@ -102,11 +102,25 @@ PRODUCT_PATH = re.compile(
 
 # A listing's address by its first segment: a category, a collection, a brand's or maker's page, a search. Only an
 # order: such links are tried last, since a shop can keep its products under /catalog/ or /c/ as well
+# (/catalogue/category/books/, Magento's /catalog/category/view/: "category" as the second segment is one too)
 LISTING_PATH = re.compile(
     r"^/(?:[a-z]{2}(?:[-_][a-z]{2})?/)?(?:category|categories|cat|c|collections?|brands?|manufacturers?|makers?"
-    r"|search|tags?|kategorie|kategoria|categoria|categorie|kategorii)(?:[/.]|$)",
+    r"|search|tags?|kategorie|kategoria|categoria|categorie|kategorii|[^/]+/categor(?:y|ies))(?:[/.]|$)",
     re.I,
 )
+
+
+# a folder's own page by its file: /index.html is /, /shop/default.aspx is /shop/
+FRONT_FILE = re.compile(r"/(?:index|default)\.(?:html?|php|aspx?|jsp|cfm)$", re.I)
+
+
+def same_page(a: str, b: str) -> bool:
+    """Whether two addresses on one host are one page: "/index.html", "/" and "" are. A query makes another page
+    (index.php?route=product), unless both have it."""
+    one, two = urlsplit(a), urlsplit(b)
+    return one.query == two.query and FRONT_FILE.sub("/", one.path).rstrip("/") == FRONT_FILE.sub("/", two.path).rstrip(
+        "/"
+    )
 
 
 # a listing's title: "Page 2 of Resistors"

@@ -281,10 +281,14 @@ async def run_site(
     out: Path,
     progress: Callable[[float, float, str], Any] | None = None,
     every: float = settings.PROGRESS_EVERY,
+    ended: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """`recon` run, its progress told as its steps end, its report saved in `out`: the run's summary()."""
+    """`recon` run, its progress told as its steps end, its report saved in `out`: the run's summary(). `ended` is
+    called when the run has really stopped, which is later than this call when the agent takes the call back."""
     total = len(STEPS) + (1 if recon.long_minutes else 0)
     task = asyncio.create_task(recon.run())
+    if ended is not None:
+        task.add_done_callback(lambda _: ended())
     told = -1
     try:
         while not task.done():
@@ -355,7 +359,7 @@ def build(out: Path, notes: str | None = None) -> Any:
             burst: the load test, run only on a site nothing protects; false for none at all
             watch: open the pages in Chrome and list the JSON they fetch (where patchright and Chrome are there)
             browser: open Chrome even when no client was challenged
-            pause: seconds between requests (default 1, or more when robots.txt's Crawl-delay asks)
+            pause: seconds between requests (default 0.5, or more when robots.txt's Crawl-delay asks)
             long_minutes: also one slow session over this many minutes: does a bot manager turn it away later?
         """
         if products < 0:
@@ -366,7 +370,6 @@ def build(out: Path, notes: str | None = None) -> Any:
             raise ToolError("long_minutes: more than 0, or none")
         if busy:
             raise ToolError(f"a run on {busy[0]} is under way: one site at a time, wait for it to end")
-        busy.append(url)
         try:
             recon = Recon(
                 url,
@@ -379,9 +382,11 @@ def build(out: Path, notes: str | None = None) -> Any:
                 long=long_minutes,
                 watch=watch,
             )
-            return await run_site(recon, out, ctx.report_progress)
-        finally:
-            busy.clear()
+        except ValueError as e:
+            raise ToolError(str(e)) from None
+        busy.append(url)
+        # free again when the run has stopped, not when the call has: a call taken back leaves it a moment to close
+        return await run_site(recon, out, ctx.report_progress, ended=busy.clear)
 
     @server.tool(title="recon reports already there", annotations=reading)
     def recon_reports(host: str | None = None, limit: int = settings.REPORTS_LISTED) -> list[dict[str, Any]]:

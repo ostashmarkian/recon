@@ -107,6 +107,11 @@ BROWSER_WAIT = 45  # s for the browser's page to stop being a challenge
 
 
 BROWSER_SETTLE = 5  # s for cf_clearance once the real page shows
+BROWSER_START = 60  # s for Chrome to start
+BROWSER_CLOSE = 15  # s for Chrome, or patchright's driver, to close
+# s for the browser step, and for the watch, in all: a Chrome that stopped answering (the machine slept) is left
+BROWSER_MOST = 240
+WATCH_MOST = 600
 
 
 # --watch: what the pages fetch in Chrome. WATCH_PAGES pages, each loaded until its network is quiet (WATCH_WAIT s

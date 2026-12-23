@@ -52,3 +52,8 @@ def test_the_watch_is_on_unless_no_watch() -> None:
     assert arguments(["shop.test"]).watch is True
     assert arguments(["shop.test", "--no-watch"]).watch is False
     assert arguments(["shop.test", "--watch"]).watch is True, "kept for old command lines"
+
+
+def test_what_is_no_address_stops_before_the_run(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["file:///etc/hosts"]) == 2
+    assert "is not a website's address" in capsys.readouterr().err

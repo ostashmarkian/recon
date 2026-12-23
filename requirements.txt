@@ -1,3 +1,4 @@
+# Python 3.12+ (on 3.9 pip finds no such curl_cffi).
 # The exact versions recon is tested with. For development, install the package instead:
 #   pip install -e ".[dev,browser]"
 # httpx over HTTP/2 needs h2.

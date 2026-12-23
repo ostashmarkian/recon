@@ -237,3 +237,47 @@ def test_the_tools_over_mcp(tmp_path: Path) -> None:
     assert not got["read"].is_error and "| a |" in got["read"].structured_content["text"]
     assert got["bad"].is_error and "not a path" in got["bad"].content[0].text
     assert got["busy"].is_error and "products" in got["busy"].content[0].text
+
+
+def test_a_call_taken_back_keeps_the_server_busy_until_the_run_has_stopped(tmp_path: Path) -> None:
+    """A run cancelled takes a moment to close Chrome: a second run must not start beside it."""
+    done: list[str] = []
+
+    class Slow:
+        f: dict[str, Any] = {}  # noqa: RUF012
+        long_minutes = None
+
+        async def run(self) -> dict[str, Any]:
+            try:
+                await asyncio.sleep(3600)
+            finally:
+                await asyncio.sleep(0.05)
+                done.append("stopped")
+            return {}
+
+    async def main() -> list[str]:
+        call = asyncio.create_task(run_site(Slow(), tmp_path, every=0.01, ended=lambda: done.append("free")))  # type: ignore[arg-type]
+        await asyncio.sleep(0.02)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        at_return = list(done)
+        await asyncio.sleep(0.2)
+        return at_return
+
+    assert asyncio.run(main()) == []
+    assert done == ["stopped", "free"]
+
+
+def test_an_agent_s_file_address_is_refused(tmp_path: Path) -> None:
+    pytest.importorskip("mcp")
+    from mcp import Client
+
+    from recon.server import build
+
+    async def talk() -> list[Any]:
+        async with Client(build(tmp_path)) as client:
+            return [await client.call_tool("recon_site", {"url": "file:///etc/hosts"}) for _ in range(2)]
+
+    for got in asyncio.run(talk()):  # the second says the same: the server was not left busy
+        assert got.is_error and "not a website's address" in got.content[0].text

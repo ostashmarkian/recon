@@ -48,7 +48,9 @@ install the `browser` extra and have Google Chrome on the machine:
 pip install "site-recon[browser] @ git+https://github.com/ostashmarkian/recon"
 ```
 
-Python 3.12+.
+Python 3.12+. On an older one, such as the 3.9 that comes with macOS, pip says
+`No matching distribution found for curl_cffi`: make the environment with a
+newer Python (`python3.14 -m venv .venv`).
 
 ## What you get
 
@@ -429,7 +431,7 @@ site that says no.
 ```bash
 git clone https://github.com/ostashmarkian/recon && cd recon
 python -m venv .venv && .venv/bin/pip install -e ".[dev,browser]"   # .venv\Scripts\ on Windows
-pytest -n auto                               # 342 tests, offline, ~30 s on 12 cores, ~4 min on one
+pytest -n auto                               # 385 tests, offline, ~30 s on 12 cores, ~4 min on one
 ruff check src tests && ruff format --check src tests
 mypy
 ```
