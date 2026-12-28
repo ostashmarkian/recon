@@ -106,6 +106,15 @@ def browser_said(browser: dict[str, Any]) -> str:
     return said + "."
 
 
+def rates_refused(f: Findings) -> list[str]:
+    """Each kind of page --rates was refused on: "a product page: 429 challenge at request 13, one every 1 s"."""
+    return [
+        f"{k['kind']}: {r['status']} {r['verdict']} at request {r['at']}, one every {r['gap']:g} s"
+        for k in (f.get("rates") or {}).get("kinds") or []
+        if (r := k.get("refused"))
+    ]
+
+
 def protection_level(f: Findings) -> dict[str, Any]:
     """How hard the site is to get into, 0 to 5, or "closed" or "not judged", from what this run saw, in words;
     and what one run cannot see."""
@@ -215,6 +224,7 @@ def protection_level(f: Findings) -> dict[str, Any]:
     )
     if late and not late_turned:
         rate.append(f"the long session (429 at request {late['at']}, {late['minutes']} min in)")
+    rate += [f"the rates test ({said})" for said in rates_refused(f)]
     others = {step: {v: n for v, n in got.items() if v != "limited"} for step, got in elsewhere.items()}
     others = {step: got for step, got in others.items() if got}
     if others:
@@ -295,6 +305,7 @@ def protection(f: Findings) -> list[str]:
     refused = (f.get("long") or {}).get("refused")
     if refused:
         why.append(f"refused in the long session ({refused['status']} {refused['verdict']} at request {refused['at']})")
+    why += [f"refused in the rates test ({said})" for said in rates_refused(f)]
     again = f.get("again") or {}
     if again.get("silent") or again.get("refused"):
         now = again["now"]
@@ -444,6 +455,9 @@ def compare(prev: Findings, f: Findings) -> list[str]:
         "api",
     )
     note("session lock", (prev.get("session") or {}).get("lock"), (f.get("session") or {}).get("lock"))
+    before_rates, now_rates = held_kinds(prev), held_kinds(f)
+    if before_rates and now_rates:  # --rates is asked for: only two runs that both had it are set side by side
+        note("rates", before_rates, now_rates)
     note("product data", present(prev), present(f), "product")
     note(
         "not-found pages",
@@ -467,6 +481,15 @@ def compare(prev: Findings, f: Findings) -> list[str]:
     if before != now and (not before or abs(now - before) > 0.05 * before):
         changes.append(f"sitemap: {before:,} -> {now:,} addresses")
     return changes
+
+
+def held_kinds(f: Findings) -> list[str]:
+    """What --rates found of each kind of page, without its timings: "a listing held"."""
+    return [
+        f"{k['kind']} {'refused' if k['refused'] else 'held'}"
+        for k in (f.get("rates") or {}).get("kinds") or []
+        if "refused" in k and not k["lost"]
+    ]
 
 
 def previous_report(folder: Path | str, host: str) -> Path | None:

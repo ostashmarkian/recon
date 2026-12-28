@@ -62,6 +62,13 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"also one session over MIN minutes (default {settings.LONG_MINUTES:g}), a request every "
         f"{settings.LONG_PAUSE[0]:g}-{settings.LONG_PAUSE[1]:g} s: does a bot manager turn it away later?",
     )
+    p.add_argument(
+        "--rates",
+        action="store_true",
+        help="also how long each kind of page keeps answering: listings, then product pages, one request at a time, "
+        "each to its first refusal; with the browser's cf_clearance where no plain client is let in. For a site "
+        "you may scrape",
+    )
     p.add_argument("--version", action="version", version=f"recon {__version__}")
     args = p.parse_args(argv)
     if args.long is not None and args.long <= 0:
@@ -123,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
             notes=args.notes or os.environ.get(settings.NOTES_ENV),
             products=args.products,
             long=args.long,
+            rates=args.rates,
             watch=args.watch,
         )
     except ValueError as e:

@@ -285,7 +285,7 @@ async def run_site(
 ) -> dict[str, Any]:
     """`recon` run, its progress told as its steps end, its report saved in `out`: the run's summary(). `ended` is
     called when the run has really stopped, which is later than this call when the agent takes the call back."""
-    total = len(STEPS) + (1 if recon.long_minutes else 0)
+    total = len(STEPS) + (1 if recon.long_minutes else 0) + (1 if recon.rates_asked else 0)
     task = asyncio.create_task(recon.run())
     if ended is not None:
         task.add_done_callback(lambda _: ended())
@@ -344,6 +344,7 @@ def build(out: Path, notes: str | None = None) -> Any:
         browser: bool = False,
         pause: float | None = None,
         long_minutes: float | None = None,
+        rates: bool = False,
     ) -> dict[str, Any]:
         """Run recon on a site: its protection and the client that gets in, its pace, platform and own API, its
         sitemap and catalogue, its product data and the traps in it. About 100 requests and one to five minutes;
@@ -361,6 +362,9 @@ def build(out: Path, notes: str | None = None) -> Any:
             browser: open Chrome even when no client was challenged
             pause: seconds between requests (default 0.5, or more when robots.txt's Crawl-delay asks)
             long_minutes: also one slow session over this many minutes: does a bot manager turn it away later?
+            rates: also how long listings and product pages each keep answering, one request at a time to the first
+                refusal, with the browser's cf_clearance where no plain client is let in; up to 180 requests more.
+                Only for a site the user may scrape
         """
         if products < 0:
             raise ToolError("products: 0 or more")
@@ -380,6 +384,7 @@ def build(out: Path, notes: str | None = None) -> Any:
                 notes=notes,
                 products=products,
                 long=long_minutes,
+                rates=rates,
                 watch=watch,
             )
         except ValueError as e:

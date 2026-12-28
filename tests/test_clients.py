@@ -92,3 +92,19 @@ def test_an_odd_address_is_an_answer_not_an_exception(kind: str) -> None:
 
     answer = asyncio.run(once())
     assert answer.status is None and answer.error
+
+
+@pytest.mark.parametrize("kind", ["httpx-h1", "httpx-h2-pha", "curl-chrome"])
+def test_a_client_held_to_one_version_of_ip(server: str, kind: str) -> None:
+    """The server listens on 127.0.0.1 only: by its name, a client held to IPv6 cannot reach it. By its name, as
+    curl holds to a version when it looks a host up, not for an address given as it is."""
+    named = server.replace("127.0.0.1", "localhost")
+
+    async def ask(ip: int | None) -> int | None:
+        client = make_client(kind, ip=ip)
+        try:
+            return (await client.fetch(f"{named}/")).status
+        finally:
+            await client.aclose()
+
+    assert [asyncio.run(ask(ip)) for ip in (None, 4, 6)] == [200, 200, None]

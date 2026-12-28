@@ -57,10 +57,17 @@ def cookie_names(lines: Iterable[str]) -> tuple[str, ...]:
 class HttpxClient:
     """httpx with a browser's headers; no cookie kept unless `cookies`."""
 
-    def __init__(self, kind: str, ua: str | None, cookies: bool) -> None:
+    def __init__(self, kind: str, ua: str | None, cookies: bool, ip: int | None = None) -> None:
         context = ssl.create_default_context()
         if kind.endswith("-pha"):
             context.post_handshake_auth = True
+        limits = httpx.Limits(max_connections=settings.H1_MOST)
+        transport = None
+        if ip:  # a socket bound to any address of one version speaks that version only
+            local = "::" if ip == 6 else "0.0.0.0"
+            transport = httpx.AsyncHTTPTransport(
+                http2="-h2" in kind, verify=context, limits=limits, local_address=local
+            )
         self.client = httpx.AsyncClient(
             http2="-h2" in kind,
             verify=context,
@@ -74,7 +81,8 @@ class HttpxClient:
             cookies=None if cookies else CookieJar(policy=DefaultCookiePolicy(allowed_domains=[])),
             timeout=settings.TIMEOUT,
             follow_redirects=False,
-            limits=httpx.Limits(max_connections=settings.H1_MOST),
+            limits=limits,
+            transport=transport,
         )
 
     async def fetch(self, url: str, headers: dict[str, str] | None = None, data: bytes | None = None) -> Answer:
@@ -110,12 +118,18 @@ class CurlClient:
     """curl_cffi as a browser (curl-chrome: impersonate="chrome"); its own
     User-Agent unless `ua`; no cookie kept unless `cookies`."""
 
-    def __init__(self, kind: str, ua: str | None, cookies: bool) -> None:
+    def __init__(self, kind: str, ua: str | None, cookies: bool, ip: int | None = None) -> None:
+        from curl_cffi import CurlOpt
         from curl_cffi.curl import CURL_WRITEFUNC_ERROR
         from curl_cffi.requests import AsyncSession
 
         self.stop_writing, self.ua = CURL_WRITEFUNC_ERROR, ua
-        self.session: Any = AsyncSession(impersonate=kind.split("-", 1)[1], discard_cookies=not cookies, max_clients=16)
+        self.session: Any = AsyncSession(
+            impersonate=kind.split("-", 1)[1],
+            discard_cookies=not cookies,
+            max_clients=16,
+            curl_options={CurlOpt.IPRESOLVE: {4: 1, 6: 2}[ip]} if ip else None,  # CURL_IPRESOLVE_V4, _V6
+        )
 
     async def fetch(self, url: str, headers: dict[str, str] | None = None, data: bytes | None = None) -> Answer:
         """A GET, or a POST of `data`."""
@@ -166,5 +180,6 @@ class CurlClient:
         await self.session.close()
 
 
-def make_client(kind: str, ua: str | None = None, cookies: bool = False) -> Client:
-    return (CurlClient if kind.startswith("curl-") else HttpxClient)(kind, ua, cookies)
+def make_client(kind: str, ua: str | None = None, cookies: bool = False, ip: int | None = None) -> Client:
+    """A client of `kind`; over IPv4 or IPv6 alone when `ip` is 4 or 6."""
+    return (CurlClient if kind.startswith("curl-") else HttpxClient)(kind, ua, cookies, ip)

@@ -4,6 +4,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import settings
+from .classify import passes
 from .findings import Findings, client_name
 from .sample import SAMPLE_FIELDS
 
@@ -21,6 +22,62 @@ def cell(r: dict[str, Any]) -> str:
         return f"{r['verdict']} ({r['why']})"
     said = f" ({r['why']})" if r["why"] and r["verdict"] not in ("redirect",) else ""
     return f"{r['status']} {r['verdict']}{said}, {r['http']} {r['seconds']:.2f}s"
+
+
+def rates_line(r: dict[str, Any]) -> str:
+    """How long each kind of page kept answering, one request at a time."""
+    if r.get("skipped"):
+        return f"not run ({r['skipped']})"
+    said = []
+    for k in r["kinds"]:
+        if k.get("skipped"):
+            said.append(f"{k['kind']}: not measured ({k['skipped']})")
+            continue
+        stop, top = k["refused"] or k["lost"], max(s["per_s"] for s in k["steps"])
+        if not stop:
+            line = f"{k['kind']}: {k['asked']} in {k['took']:g} s, up to {top:g}/s, none refused"
+            line += " (no more pages to ask)" if k["ran_out"] else ""
+            line += " (one at a time goes no faster)" if k["bound"] and not k["ran_out"] else ""
+        elif k["lost"]:
+            whose = "this machine's link failed, not the site" if stop["link"] else "the site, this link works"
+            line = f"{k['kind']}: answers lost at request {stop['at']}, {stop['after']:g} s in ({whose})"
+        else:
+            line = (
+                f"{k['kind']}: **refused at request {stop['at']}**, {stop['after']:g} s in, one every {stop['gap']:g} s"
+            )
+            line += f" ({stop['status']} {stop['verdict']})"
+            other = k.get("other")
+            if other:
+                own = passes(other["verdict"])
+                line += f"; {other['kind']} asked right after "
+                line += "answered, so the limit is this kind's own" if own else "was not let in either"
+            if k.get("again"):
+                again = (
+                    "let in again" if passes(k["again"]["verdict"]) else f"{k['again']['status'] or 'no answer'} still"
+                )
+                line += f"; {settings.RECOVER} s later {again}"
+            if k.get("renewed"):
+                line += ", with a new cf_clearance " + (
+                    "let in" if passes(k["renewed"]["verdict"]) else "refused as well"
+                )
+        said.append(line)
+    how = client_name(r["client"]) + (" with the browser's cf_clearance" if r["clearance"] else "")
+    how += f" over IPv{r['ip']}" if r.get("ip") else ""
+    return "; ".join(said) + f" ({how}, one request at a time)"
+
+
+def rates_section(f: Findings) -> list[str]:
+    """Each step of --rates: its pace asked and reached."""
+    kinds = [k for k in (f.get("rates") or {}).get("kinds") or [] if k.get("steps")]
+    if not kinds:
+        return []
+    out = ["## Rates by kind of page", "", "| page | a request every | asked | reached | p50 | answers |"]
+    out.append("|---|---|---|---|---|---|")
+    for k in kinds:
+        for s in k["steps"]:
+            answers = ", ".join(f"{n} × {what}" for what, n in s["answers"].items())
+            out.append(f"| {k['kind']} | {s['gap']:g} s | {s['asked']} | {s['per_s']}/s | {s['p50']} s | {answers} |")
+    return [*out, ""]
 
 
 def sample_line(s: dict[str, Any]) -> str:
@@ -699,6 +756,8 @@ def report(f: Findings) -> str:
                 f" and none from {neutral} either): not the site, the session went on {o['waited']} min later"
             )
         out.append(line)
+    if f.get("rates"):
+        out.append(f"- **Rates:** {rates_line(f['rates'])}")
     if burst.get("skipped"):
         out.append(
             "- **Burst:** skipped ("
@@ -837,8 +896,11 @@ def report(f: Findings) -> str:
                 f"cookies: {', '.join(b['cookies']) or 'none'}"
             )
             for c in b["clearance_carried"]:
-                out.append(f"- its cf_clearance + User-Agent on {client_name(c['client'])}: {cell(c)}")
+                over = f" over IPv{b['ip']}, as Chrome" if b.get("ip") else ""
+                out.append(f"- its cf_clearance + User-Agent on {client_name(c['client'])}{over}: {cell(c)}")
         out.append("")
+
+    out += rates_section(f)
 
     if session and not session.get("skipped"):
         out += ["## Session", "", f"Cookies set: {', '.join(session['cookies_set'])}.", ""]
@@ -1026,6 +1088,7 @@ STEP_NAMES = {
     "session_lock": "session lock",
     "long": "long session",
     "again": "the list asked again",
+    "rates": "rates by kind of page",
     "burst": "burst",
 }
 

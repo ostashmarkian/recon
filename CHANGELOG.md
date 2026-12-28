@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **`--rates`: how long each kind of page keeps answering** (`rates` in `recon_site`). Listings, then product pages,
+  one request at a time, a request every 1 s, 0.5 s and 0.25 s, each kind to its first refusal. Then a page of the
+  other kind, to tell a limit of that kind from the client shut out as a whole, and the refused page again 30 s
+  later. Where only a browser is let in, it asks with the browser's `cf_clearance`, and says whether a new one lifts
+  the refusal. On one shop behind Cloudflare this was measured by hand, with scripts of its own, and the whole scraper
+  was built on it: recon had stopped at "no client let in". A refusal here counts as protection and keeps the
+  burst off. Off by default; not run with a Crawl-delay.
+- **A good `cf_clearance` no longer reads as one that does not carry over.** It is good for the IP address it was
+  given to, and a computer has one for IPv4 and one for IPv6: Chrome had spoken IPv6 and curl IPv4, and the cookie
+  was challenged. The clients now speak the version Chrome spoke, and send its `sec-ch-ua` headers.
 - **recon for an AI agent: `recon-mcp`**, an MCP server over stdio (`pip install "site-recon[mcp]"`, then
   `claude mcp add recon -- recon-mcp`). Five tools: `recon_site` runs recon and gives the verdict, the level, the
   way in, what broke and what changed, with progress as each step ends; `recon_reports` lists the reports there;

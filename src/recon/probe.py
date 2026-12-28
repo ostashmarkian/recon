@@ -1,7 +1,7 @@
 """recon - look a website over before you scrape it.
 
     recon https://www.example.com [--page URL] [--products N] [--browser] [--no-burst] [--no-watch]
-                                  [--long [MIN]] [--notes DIR] [--compare FILE] [--pause S] [--out DIR]
+                                  [--long [MIN]] [--rates] [--notes DIR] [--compare FILE] [--pause S] [--out DIR]
 
 What stands between a scraper and a site, in one report: its protection and
 the way in, its platform and open API, what its product pages carry and how
@@ -30,7 +30,8 @@ against it: what changed since.
    out of its User-Agent (as is, it is challenged for good), when a client
    was challenged or with --browser: is it challenged itself, does it get
    cf_clearance, and does that cookie with its User-Agent let the challenged
-   clients in.
+   clients in, over the version of IP Chrome spoke (the cookie is good for one
+   address).
 4. The platform from the markers its pages show, and its open API, one
    request: WooCommerce's Store API, Shopify's products.json, Magento's
    GraphQL, BigCommerce's storefront GraphQL with the token its pages carry,
@@ -81,6 +82,11 @@ against it: what changed since.
    away. It runs behind protection too, being slower than the rest. An answer
    lost there is checked against NEUTRAL_HOSTS: when they fail too, the local
    link failed, the site is not judged, and the session waits and goes on.
+   With --rates, how long each kind of page keeps answering: listings, then
+   product pages, one request at a time at the gaps of RATE_STEPS, each kind
+   to its first refusal. A site can let its listings be read all day and turn
+   a client away at its 13th product page. Where only a browser is let in, it
+   asks with the browser's cf_clearance.
 10. A burst, only when nothing above found protection - no anti-bot service
    in front, no client with a browser User-Agent turned away - and robots.txt
    asks for no Crawl-delay. A filter of User-Agents by name (GPTBot,
@@ -111,6 +117,7 @@ import math
 import random
 import time
 import zlib
+from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -155,7 +162,7 @@ from .calls import (
     walk,
     with_paging,
 )
-from .classify import LOST, REFUSALS, WIRED, cname_vendor, judge, region_block, title_of, vendors_of, wired_in
+from .classify import LOST, REFUSALS, WIRED, cname_vendor, judge, passes, region_block, title_of, vendors_of, wired_in
 from .clients import Answer, Client, make_client
 from .findings import (
     Findings,
@@ -338,6 +345,7 @@ class Recon:
         notes: str | Path | Sequence[tuple[Path, str]] | None = None,
         products: int = settings.SAMPLE_PRODUCTS,
         long: float | None = None,
+        rates: bool = False,
         watch: bool = True,
         watcher: Callable[..., Awaitable[dict[str, Any]]] | None = None,
         resolve: Callable[[str], Awaitable[dict[str, Any]]] = resolve,
@@ -353,6 +361,8 @@ class Recon:
         self.notes = read_notes(notes) if isinstance(notes, (str, Path)) else list(notes or [])
         self.sample_size = products
         self.long_minutes = long  # --long: minutes of one slow session, or None for none
+        self.rates_asked = rates  # --rates: how long each kind of page keeps answering
+        self.cleared: dict[str, Any] | None = None  # the client a browser's cf_clearance lets in, and how it asks
         self.watch_allowed, self.watcher = watch, watcher or watch_in_browser  # what the pages fetch, in Chrome
         self.resolve = resolve  # a host's DNS: its addresses and canonical name
         self.requests = 0
@@ -382,6 +392,7 @@ class Recon:
         self.api_hosts: dict[str, dict[str, Any]] = {}  # what each API host is: its DNS, what answered its robots.txt
         self.wired: dict[str, list[str]] = {}  # captcha and bot-check services the JS bundles name: {name: [file]}
         self.lists_found: list[dict[str, Any]] = []  # product lists the pages fetch that a plain client got too
+        self.rate_seen: set[str] = set()  # the pages --rates has met, so that none is asked twice
         self.list_ref: dict[str, Any] | None = None  # the one limits() pages through and again() asks at the end
         self.best: str | None = None
         self.f: Findings = {"url": url, "began": datetime.now().astimezone().isoformat(timespec="seconds")}
@@ -477,6 +488,8 @@ class Recon:
             if self.long_minutes:
                 await self.isolated("long", self.long_session)
             await self.isolated("again", self.again)
+            if self.rates_asked:
+                await self.isolated("rates", self.rates)
             self.computed("vendors", lambda: vendors_of(self.seen))
             self.computed("wired", self.wired_found)
             self.computed("region_block", lambda: region_block(self.seen))
@@ -862,17 +875,34 @@ class Recon:
         self.requests += 1
         seen["url"] = url
         carried = []
-        clearance = seen.pop("cf_clearance", None)
-        if clearance:
+        entry = self.entry_of(seen)
+        if entry:
             for kind in dict.fromkeys(r["client"] for r in challenged if r["page"] == url):
-                client = self.make(kind, ua=seen["ua"])
+                client = self.enter({**entry, "client": kind})
                 try:
-                    a = await self.get(client, url, headers={"Cookie": f"cf_clearance={clearance}"})
+                    a = await self.get(client, url, headers=entry["headers"])
                 finally:
                     await client.aclose()
                 carried.append({"client": kind, **summary(a)})
+                if self.cleared is None and passes(judge(a)[0]):
+                    self.cleared = {**entry, "client": kind}
         seen["clearance_carried"] = carried
         self.f["browser"] = seen
+
+    @staticmethod
+    def entry_of(seen: dict[str, Any]) -> dict[str, Any] | None:
+        """How a client asks with the cf_clearance Chrome got, taken out of what Chrome saw; None without one. The
+        cookie is good for the User-Agent and the IP address it was given to, so the client speaks Chrome's version
+        of IP: over the other one a good cookie is challenged, and would read as one that does not carry over."""
+        clearance, hints = seen.pop("cf_clearance", None), seen.pop("hints", None) or {}
+        if not clearance:
+            return None
+        return {"ua": seen["ua"], "ip": seen.get("ip"), "headers": {**hints, "Cookie": f"cf_clearance={clearance}"}}
+
+    def enter(self, entry: dict[str, Any]) -> Client:
+        """A client that asks as `entry` says."""
+        ip = {"ip": entry["ip"]} if entry.get("ip") else {}
+        return self.make(entry["client"], ua=entry["ua"], **ip)
 
     async def platform(self) -> None:
         platforms, stacks, generator = platforms_of(self.home_answer, self.robots_text, self.notes)
@@ -2033,6 +2063,181 @@ class Recon:
             "lost": lost,
             "link": outages,
             "cut": bool(outages) and not outages[-1]["back"],
+        }
+
+    async def rates(self) -> None:
+        """How long each kind of page keeps answering: listings, then product pages, one request at a time
+        (hold()). The kinds are measured apart because a site limits them apart, and a scraper is built on the one
+        that lasts. With the plain client let in, or where only a browser is, with its cf_clearance. Not run where
+        robots.txt asks for a Crawl-delay; pages robots.txt keeps out are not asked."""
+        f = self.f
+        if f["robots"].get("crawl_delay"):
+            f["rates"] = {"skipped": f"robots.txt asks Crawl-delay {self.crawl_delay:g}"}
+            return
+        entry = self.cleared
+        if self.best:
+            entry = {"client": self.best, "ua": self.ua_for(self.best), "headers": None}
+        if entry is None:
+            f["rates"] = {"skipped": "no client let in, with a browser's cookie or without"}
+            return
+        kinds: list[dict[str, Any]] = []
+        f["rates"] = {
+            "client": entry["client"],
+            "clearance": entry is self.cleared,
+            "ip": entry.get("ip"),
+            "kinds": kinds,
+        }
+        client = self.enter(entry)
+        try:
+            pools = await self.rate_pages(client, entry)
+            stuck = None  # the kind whose refusal has not let go of this client
+            for kind, pages in pools.items():
+                if stuck or not pages:
+                    why = f"the site had not let go after {stuck} was refused" if stuck else "no page of it found"
+                    kinds.append({"kind": kind, "skipped": why})
+                    continue
+                got = {"kind": kind, **await self.hold(client, entry, pages, pools)}
+                kinds.append(got)  # before what is asked after a refusal: what was measured stays, whatever breaks
+                if not got["refused"]:
+                    stuck = kind if got["lost"] else None
+                    continue
+                url = got["refused"]["url"]
+                other = next((k for k in pools if k != kind and pools[k]), None)
+                others_pass = False
+                if other:  # refused for that page alone, or the client as a whole?
+                    a = await self.get(client, pools[other].popleft(), headers=entry["headers"], pause=False)
+                    got["other"] = {"kind": other, **summary(a)}
+                    others_pass = passes(judge(a)[0])
+                await asyncio.sleep(settings.RECOVER)
+                a = await self.get(client, url, headers=entry["headers"], pause=False)
+                got["again"] = summary(a)
+                if judge(a)[0] in REFUSALS and f["rates"]["clearance"]:
+                    fresh = await self.renewed(entry["client"])
+                    if fresh:
+                        await client.aclose()
+                        entry, client = fresh, self.enter(fresh)
+                        a = await self.get(client, url, headers=entry["headers"], pause=False)
+                        got["renewed"] = summary(a)
+                if not passes(judge(a)[0]) and not others_pass:
+                    stuck = kind
+        finally:
+            await client.aclose()
+
+    async def renewed(self, kind: str) -> dict[str, Any] | None:
+        """A new cf_clearance from Chrome, for the client `kind`; None when Chrome got none."""
+        try:
+            seen = await asyncio.wait_for(self.browse(self.home), settings.BROWSER_MOST)
+        except Exception as e:
+            log.info("no new clearance: %s: %s", type(e).__name__, e)
+            return None
+        self.requests += 1
+        entry = self.entry_of(seen)
+        return {**entry, "client": kind} if entry else None
+
+    async def rate_pages(self, client: Client, entry: dict[str, Any]) -> dict[str, deque[str]]:
+        """{kind: pages} for rates(), each page once and none the sample has read, which a cache could answer. Where
+        no plain client was let in, no step has read a page: the home page is read here for its links."""
+        read = {self.home, *(a.url for a in self.sample_answers)}
+        listed = [u for u in [*self.listings, *self.listing_urls(), *self.others] if self.robots.allows(u)]
+        pools: dict[str, deque[str]] = {"a listing": deque(), "a product page": deque()}
+        self.sort_pages([*dict.fromkeys(listed)], pools, read)
+        self.sort_pages([u for u in [*self.products, *self.links] if u not in read], pools, read)
+        if not self.best:
+            home = await self.get(client, self.home, headers=entry["headers"])
+            self.keep(home)
+            self.sort_pages(self.links_on(home), pools, read)
+        self.rate_seen = read
+        return pools
+
+    def links_on(self, a: Answer) -> list[str]:
+        """The pages of the site a page links to."""
+        return [u for u in (self.same_site(join(a.url, h)) for h in HREF.findall(a.head)) if u]
+
+    def sort_pages(self, urls: list[str], pools: dict[str, deque[str]], seen: set[str]) -> None:
+        """`urls` into the pool of their kind by their address, those of neither kind left out; into `seen` too. A
+        page found to list products is a listing whatever its address says, and one shaped as the product page
+        found is a product: /catalogue/soumission_998/index.html has no word of either. Found is the one with product
+        data, else --page, else the one that only shows a product's words."""
+        listy = {family(u) for u in self.listings}
+        partial = (self.f.get("product") or {}).get("partial") or {}
+        found = self.product_answer.url if self.product_answer else self.page or partial.get("url")
+        producty = {family(found)} - listy if found and not same_page(found, self.home) else set()
+        for url in urls:
+            if url in seen or same_page(url, self.home):
+                continue
+            parts = urlsplit(url)
+            product = PRODUCT_PATH.search(parts.path)
+            if url in self.listings or family(url) in listy or (LISTING_PATH.search(parts.path) and not product):
+                pools["a listing"].append(url)
+            elif (
+                product
+                or family(url) in producty
+                or PRODUCT_HINT.search(parts.path)
+                or PRODUCT_HINT.search(parts.query)
+            ):
+                pools["a product page"].append(url)
+            else:
+                continue
+            seen.add(url)
+
+    async def hold(
+        self, client: Client, entry: dict[str, Any], pages: deque[str], pools: dict[str, deque[str]]
+    ) -> dict[str, Any]:
+        """`pages` one at a time, a request every gap of RATE_STEPS, to the first refusal, LOST_MAX answers lost in
+        a row, or the last page; the pages each links to join their pools. A step is not followed by a faster one
+        when its answers took longer than its gap: one at a time goes no faster."""
+        steps: list[dict[str, Any]] = []
+        refused: dict[str, Any] | None = None
+        lost: dict[str, Any] | None = None
+        asked = in_a_row = 0
+        bound = False  # the answers' own time sets the pace, not the gap
+        began, sent = time.monotonic(), 0.0
+        floor = self.pause if self.pause_given else 0.0  # a pace the caller named is kept
+        for step_gap, most in settings.RATE_STEPS:
+            gap = max(step_gap, floor)
+            if not pages or (steps and gap >= steps[-1]["gap"] > 0):
+                break
+            answers: list[Answer] = []
+            start = time.monotonic()
+            while pages and len(answers) < most and not refused and not lost:
+                if asked:
+                    await asyncio.sleep(max(0.0, sent + gap - time.monotonic()))
+                sent = time.monotonic()
+                a = await self.get(client, pages.popleft(), headers=entry["headers"], pause=False)
+                self.keep(a)
+                answers.append(a)
+                asked += 1
+                verdict = judge(a)[0]
+                in_a_row = in_a_row + 1 if verdict in LOST else 0
+                stop = {"at": asked, "after": round(time.monotonic() - began, 1), "gap": gap, "url": a.url}
+                if verdict in REFUSALS:
+                    refused = {**stop, **summary(a)}
+                elif in_a_row >= settings.LOST_MAX:
+                    lost = {**stop, **summary(a), "link": not await self.link_up()}
+                elif verdict == "ok":
+                    self.sort_pages(self.links_on(a), pools, self.rate_seen)
+            took = [a.seconds for a in answers if not a.error]
+            spent = max(time.monotonic() - start, gap * len(answers), 0.001)
+            steps.append(
+                {
+                    "gap": gap,
+                    "asked": len(answers),
+                    "per_s": round(len(answers) / spent, 2),
+                    "p50": percentile(took, 0.5),
+                    "answers": counts(answers),
+                }
+            )
+            bound = bool(gap) and (percentile(took, 0.5) or 0) >= gap
+            if refused or lost or bound:
+                break
+        return {
+            "asked": asked,
+            "took": round(time.monotonic() - began, 1),
+            "steps": steps,
+            "refused": refused,
+            "lost": lost,
+            "ran_out": not pages and not refused and not lost,
+            "bound": bound,
         }
 
     async def link_up(self) -> bool:

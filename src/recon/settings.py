@@ -201,6 +201,12 @@ LONG_PAUSE = (5.0, 10.0)
 LONG_MOST = 200
 
 
+# --rates: how long each kind of page (a listing, a product page) keeps answering, one request at a time: a request
+# every `gap` s, `requests` of them, then the next step. It stops at the first refusal of a kind, asks a page of the
+# other kind right after, and the page refused once more RECOVER s later
+RATE_STEPS = ((1.0, 20), (0.5, 30), (0.25, 40))  # (gap in s, requests)
+
+
 # --long, at an answer lost: the site, or the local link? NEUTRAL_HOSTS are asked; when none of them answers
 # either, the link failed and the site is not judged: the session waits LINK_WAIT s at a time until one answers,
 # within its minutes, and goes on

@@ -252,8 +252,8 @@ class FakeSite:
 class FakeClient:
     """recon's client interface over a FakeSite, with its pace, lock, limit and drops."""
 
-    def __init__(self, site: FakeSite, kind: str, ua: str | None, cookies: bool):
-        self.site, self.kind, self.ua, self.cookies = site, kind, ua, cookies
+    def __init__(self, site: FakeSite, kind: str, ua: str | None, cookies: bool, ip: int | None = None):
+        self.site, self.kind, self.ua, self.cookies, self.ip = site, kind, ua, cookies, ip
         self.jar = False
         self.pages = 0  # product pages asked through this client: the burst's is the only long run
         self.n = 0  # requests made through this client
@@ -405,8 +405,8 @@ def scan(site: FakeSite, browser: FakeBrowser | None = None, **kw: Any) -> tuple
     """(findings, the report, the browser) of a whole run of recon against `site`."""
     browser = browser or FakeBrowser()
 
-    def make(kind: str, ua: str | None = None, cookies: bool = False) -> FakeClient:
-        return FakeClient(site, kind, ua, cookies)
+    def make(kind: str, ua: str | None = None, cookies: bool = False, ip: int | None = None) -> FakeClient:
+        return FakeClient(site, kind, ua, cookies, ip)
 
     kw.setdefault("pause", 0)
     kw.setdefault("watcher", FakeWatcher(missing=True))  # the watch is on by default: here no Chrome is there

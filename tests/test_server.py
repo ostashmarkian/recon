@@ -246,6 +246,7 @@ def test_a_call_taken_back_keeps_the_server_busy_until_the_run_has_stopped(tmp_p
     class Slow:
         f: dict[str, Any] = {}  # noqa: RUF012
         long_minutes = None
+        rates_asked = False
 
         async def run(self) -> dict[str, Any]:
             try:

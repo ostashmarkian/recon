@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import ipaddress
 import re
 import tempfile
 import time
@@ -78,12 +79,35 @@ async def chrome() -> AsyncIterator[tuple[Any, Any, str]]:
                 await shut(context.close())
 
 
+def ip_version(address: str | None) -> int | None:
+    """4 or 6, the version of IP of the site's address Chrome spoke to; None when it is not known, or is no public
+    address (a proxy on this machine)."""
+    try:
+        ip = ipaddress.ip_address((address or "").strip("[]"))
+    except ValueError:
+        return None
+    return ip.version if ip.is_global else None
+
+
+async def spoke_as(answer: Any) -> tuple[int | None, dict[str, str]]:
+    """(the version of IP, the sec-ch-ua headers) Chrome asked a page with: a cf_clearance is good for the address
+    and the browser it was given to, and a computer has one address for IPv4 and another for IPv6."""
+    version, hints = None, {}
+    with contextlib.suppress(Exception):
+        version = ip_version((await answer.server_addr() or {}).get("ipAddress"))
+    with contextlib.suppress(Exception):
+        sent = await answer.request.all_headers()
+        hints = {k: v for k, v in sent.items() if k in ("sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform")}
+    return version, hints
+
+
 async def open_in_browser(url: str, wait: float = settings.BROWSER_WAIT) -> dict[str, Any]:
     """What Google Chrome meets on `url`: patchright, headless, HeadlessChrome
     taken out of its User-Agent (as is, it is challenged for good)."""
     async with chrome() as (context, page, ua):
         began = time.monotonic()
         r = await page.goto(url, wait_until="domcontentloaded", timeout=wait * 1000)
+        version, hints = await spoke_as(r)
         shown: float | None = None  # when the real page first showed
         title, cookies = "", {}
         while time.monotonic() - began < wait:
@@ -105,6 +129,8 @@ async def open_in_browser(url: str, wait: float = settings.BROWSER_WAIT) -> dict
             "passed": bool(title) and not is_challenge_title(title),
             "cookies": sorted(cookies),
             "cf_clearance": cookies.get("cf_clearance"),
+            "ip": version,
+            "hints": hints,
             "seconds": round(time.monotonic() - began, 1),
         }
 

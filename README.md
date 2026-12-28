@@ -84,7 +84,9 @@ where the time went: each step's requests and seconds.
   AWS WAF, Vercel, Myra, Alibaba Cloud and common CDNs from headers, cookies,
   challenge pages and a host's CNAME.
 - When something is challenged, opens real Chrome (via patchright) and checks
-  whether its `cf_clearance` cookie lets the other clients in.
+  whether its `cf_clearance` cookie lets the other clients in. The cookie is good
+  for one IP address, so the clients speak the version of IP Chrome spoke: over
+  the other one a good cookie is challenged as if it did not carry over.
 - Names the captchas and bot checks the pages and their scripts load before
   any of them fires (GeeTest, NetEase Yidun, Alibaba Cloud's, reCAPTCHA,
   hCaptcha, Turnstile, Arkose, FingerprintJS, a webdriver check): a faster or
@@ -101,6 +103,14 @@ where the time went: each step's requests and seconds.
 - Burst test: 1, 2, 4, 8, 16 requests at a time, only on unprotected sites (see
   [Responsible use](#responsible-use)). Stops at the first sign of strain, a
   quiet one too: pages that still answer 200 but shrink to an error message.
+- Rates by kind of page (`--rates`): how long listings, then product pages, keep
+  answering, one request at a time, each to its first refusal. A site often
+  limits them apart: on one shop behind Cloudflare the listings answered all
+  through while the 12th product page got a 429. Right after a refusal a page of
+  the other kind is asked, so the report says whether the limit is that kind's
+  own; the refused page is asked again 30 s later. Where only a browser is let
+  in, this step asks with its `cf_clearance`, and says whether a new one lifts
+  the refusal.
 
 **Platform and catalogue**
 - Recognises 25 platforms, among them Shopify, WooCommerce, Magento,
@@ -214,6 +224,7 @@ python -m recon URL [options]
 | `--no-burst` | never run the burst test |
 | `--no-watch` | do not open three pages in Chrome to list the JSON and HTML fragments they fetch (done by default where patchright and Chrome are installed; `--watch` is still accepted and does nothing) |
 | `--long [MIN]` | also one slow session over MIN minutes (default 15), a request every 5-10 s: does a bot manager turn it away later? |
+| `--rates` | also how long each kind of page keeps answering: listings, then product pages, one request at a time, each to its first refusal; with the browser's `cf_clearance` where no plain client is let in. Up to 180 requests and about 3 minutes more. For a site you may scrape |
 | `--pause S` | seconds between requests (default 0.5, or robots.txt's `Crawl-delay` if longer) |
 | `--compare FILE` | compare with this earlier `.json` report (default: the newest one of the same host) |
 | `--notes DIR` | look the site and its platform up in a folder of Markdown notes, such as an Obsidian vault (or `$RECON_NOTES`) |
@@ -398,6 +409,12 @@ or public sites whose terms permit it. It is careful by default:
   refusal. At an answer lost it asks a neutral host
   (`https://www.cloudflare.com/cdn-cgi/trace`, then Google's `generate_204`),
   and while those are silent too it waits 30 s at a time;
+- `--rates` runs only when asked for, since it goes on to a refusal, and where
+  only a browser is let in it asks with that browser's `cf_clearance`: use it on
+  a site you may scrape. One request at a time, 90 of a kind at most, only pages
+  robots.txt allows, never with a Crawl-delay; a kind stops at its first refusal,
+  and the next is not begun while the site refuses both. A new clearance is
+  taken once per refusal, only to say whether it helps;
 - **the burst runs only when nothing protects the site.** Any anti-bot service
   in front, a browser-like client turned away, or a Crawl-delay turns it off.
   It stops at the first refusal, dropped connection or slowdown, and at
@@ -413,7 +430,8 @@ site that says no.
 **Limitations.**
 - A sample of ten pages shows the shape of the data, not the whole catalogue.
 - Heuristics can pick a page that is not a product; pass `--page` if so.
-- The burst finds a lower bound, not the real limit.
+- The burst finds a lower bound, not the real limit. So does `--rates`: a kind
+  that held for 90 requests can have a limit by the hour or by the day.
 - Pages drawn by JavaScript are flagged; their data is read only where it sits
   in a state recon knows (Nuxt 3, Next.js, `window.__INITIAL_STATE__`).
 - API routes are read from the bundles' text: a route built from parts at run
@@ -431,7 +449,7 @@ site that says no.
 ```bash
 git clone https://github.com/ostashmarkian/recon && cd recon
 python -m venv .venv && .venv/bin/pip install -e ".[dev,browser]"   # .venv\Scripts\ on Windows
-pytest -n auto                               # 385 tests, offline, ~30 s on 12 cores, ~4 min on one
+pytest -n auto                               # 411 tests, offline, ~30 s on 12 cores, ~4 min on one
 ruff check src tests && ruff format --check src tests
 mypy
 ```
